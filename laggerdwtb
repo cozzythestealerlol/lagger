@@ -1,0 +1,239 @@
+-- LocalScript inside StarterGui
+
+--// Services
+local TweenService = game:GetService("TweenService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+--// Player setup
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+--// Drop-off location
+local DROP_OFF_CFRAME = CFrame.new(-30.37, 3.01, -105.45)
+local DROP_OFF_POS = DROP_OFF_CFRAME.Position
+
+--// Character references
+local function getCharacterParts()
+	local char = player.Character or player.CharacterAdded:Wait()
+	local humanoid = char:WaitForChild("Humanoid")
+	local root = char:WaitForChild("HumanoidRootPart")
+	return char, humanoid, root
+end
+
+local character, humanoid, humanoidRootPart = getCharacterParts()
+player.CharacterAdded:Connect(function()
+	character, humanoid, humanoidRootPart = getCharacterParts()
+	print("[AutoSteal] Character respawned — references updated.")
+end)
+
+--// GUI
+local gui = Instance.new("ScreenGui")
+gui.Name = "AutoStealGui"
+gui.ResetOnSpawn = false
+gui.Parent = playerGui
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 280, 0, 170)
+frame.Position = UDim2.new(0.4, 0, 0.3, 0)
+frame.BackgroundColor3 = Color3.fromRGB(36,36,36)
+frame.BorderSizePixel = 1
+frame.Active = true
+frame.Draggable = true
+frame.Parent = gui
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1,0,0,30)
+title.Text = "Lagger  /  Stealer"
+title.BackgroundColor3 = Color3.fromRGB(24,24,24)
+title.TextColor3 = Color3.fromRGB(255,255,255)
+title.Font = Enum.Font.SourceSansBold
+title.TextSize = 16
+title.Parent = frame
+
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, -20, 0, 24)
+status.Position = UDim2.new(0, 10, 0, 36)
+status.BackgroundTransparency = 1
+status.Text = "Status: Idle"
+status.TextColor3 = Color3.fromRGB(200,200,200)
+status.Font = Enum.Font.SourceSans
+status.TextSize = 14
+status.TextXAlignment = Enum.TextXAlignment.Left
+status.Parent = frame
+
+local startBtn = Instance.new("TextButton")
+startBtn.Size = UDim2.new(0.9,0,0,32)
+startBtn.Position = UDim2.new(0.05,0,0,72)
+startBtn.Text = "Start"
+startBtn.Font = Enum.Font.SourceSansBold
+startBtn.TextSize = 16
+startBtn.Parent = frame
+
+local stopBtn = Instance.new("TextButton")
+stopBtn.Size = UDim2.new(0.9,0,0,32)
+stopBtn.Position = UDim2.new(0.05,0,0,110)
+stopBtn.Text = "Stop"
+stopBtn.Font = Enum.Font.SourceSansBold
+stopBtn.TextSize = 16
+stopBtn.Parent = frame
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0.9,0,0,28)
+closeBtn.Position = UDim2.new(0.05,0,0,146)
+closeBtn.Text = "Close"
+closeBtn.Font = Enum.Font.SourceSans
+closeBtn.TextSize = 14
+closeBtn.Parent = frame
+
+--// Tween helper
+local function tweenTo(cf)
+	local ok, err = pcall(function()
+		local tween = TweenService:Create(
+			humanoidRootPart,
+			TweenInfo.new(1.2, Enum.EasingStyle.Linear),
+			{CFrame = cf * CFrame.new(0, 3, 0)}
+		)
+		tween:Play()
+		tween.Completed:Wait()
+	end)
+	if not ok then warn("[AutoSteal] Tween failed:", err) end
+end
+
+--// Drop remote
+local dropEvent = nil
+pcall(function()
+	dropEvent = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("DropBrainrotEvent", 5)
+end)
+
+--// Rarity priority (highest first)
+local RARITY_ORDER = {
+	"Secret",
+	"Brainrot God",
+	"Mythic",
+	"Legendary",
+	"Epic",
+	"Rare",
+	"Uncommon",
+	"Common"
+}
+
+local function getRarityIndex(part)
+	if part:FindFirstChild("CharRarity") and part.CharRarity:IsA("TextLabel") then
+		local text = part.CharRarity.Text
+		for i, rarity in ipairs(RARITY_ORDER) do
+			if text == rarity then
+				return i
+			end
+		end
+	end
+	return #RARITY_ORDER + 1
+end
+
+--// Find all "Steal" prompts excluding drop-off
+local function getValidStealPrompts()
+	local list = {}
+	for _, v in pairs(Workspace:GetDescendants()) do
+		if v:IsA("ProximityPrompt") and v.Name == "Steal" then
+			local part = v.Parent
+			if part and part:IsA("BasePart") then
+				local dist = (part.Position - DROP_OFF_POS).Magnitude
+				if dist > 5 then -- ignore drop-off
+					table.insert(list, v)
+				end
+			end
+		end
+	end
+	return list
+end
+
+--// Pick best prompt by rarity first, farthest next
+local function getBestPrompt()
+	local prompts = getValidStealPrompts()
+	local bestPrompt = nil
+	local bestRarity = #RARITY_ORDER + 1
+	local maxDist = 0
+
+	for _, prompt in ipairs(prompts) do
+		local part = prompt.Parent
+		if part and part:IsA("BasePart") then
+			local rarityIdx = getRarityIndex(part)
+			local dist = (humanoidRootPart.Position - part.Position).Magnitude
+			if rarityIdx < bestRarity then
+				bestRarity = rarityIdx
+				bestPrompt = prompt
+				maxDist = dist
+			elseif rarityIdx == bestRarity and dist > maxDist then
+				bestPrompt = prompt
+				maxDist = dist
+			end
+		end
+	end
+	return bestPrompt
+end
+
+--// Main automation loop
+local running = false
+local function autoLoop()
+	status.Text = "Status: Running"
+	while running do
+		local targetPrompt = getBestPrompt()
+		if not targetPrompt then
+			status.Text = "Status: No valid 'Steal' prompts found"
+			task.wait(1)
+			continue
+		end
+
+		local part = targetPrompt.Parent
+		status.Text = "Moving to: " .. part.Name
+		tweenTo(part.CFrame)
+		task.wait(0.3)
+
+		-- Activate "Steal"
+		pcall(function()
+			fireproximityprompt(targetPrompt)
+			print("[AutoSteal] Activated 'Steal' prompt at", part.Name)
+		end)
+
+		-- Move to drop-off
+		status.Text = "Going to drop-off"
+		tweenTo(DROP_OFF_CFRAME)
+		task.wait(0.4)
+
+		-- Drop
+		if dropEvent then
+			dropEvent:FireServer()
+			print("[AutoSteal] Dropped brainrot.")
+			status.Text = "Dropped"
+		else
+			print("[AutoSteal] DropBrainrotEvent not found")
+		end
+
+		task.wait(0.1)
+	end
+	status.Text = "Status: Stopped"
+end
+
+--// Buttons
+startBtn.MouseButton1Click:Connect(function()
+	if running then return end
+	running = true
+	startBtn.Active = false
+	startBtn.Text = "⏳ Running..."
+	task.spawn(autoLoop)
+end)
+
+stopBtn.MouseButton1Click:Connect(function()
+	if not running then return end
+	running = false
+	startBtn.Active = true
+	startBtn.Text = "▶ Start"
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+	running = false
+	gui:Destroy()
+end)
+
+print("[AutoSteal] Loaded. Click ▶ Start to begin automation.")
